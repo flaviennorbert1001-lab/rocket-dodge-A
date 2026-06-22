@@ -1,0 +1,348 @@
+<style>
+@keyframes flicker{0%,100%{opacity:1}50%{opacity:.6}}
+.flame{animation:flicker .2s infinite}
+</style>
+<h2 class="sr-only">Jeu où une fusée esquive et combat des aliens qui zigzaguent et tirent en visant</h2>
+<div style="max-width:380px;margin:0 auto;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <span style="font-size:14px;color:var(--color-text-secondary);">Score : <span id="score" style="font-weight:500;color:var(--color-text-primary);">0</span></span>
+    <div id="lives" style="display:flex;gap:4px;"></div>
+  </div>
+  <div id="area" style="position:relative;width:100%;height:480px;background:#0B1024;border-radius:var(--border-radius-lg);border:0.5px solid var(--color-border-tertiary);overflow:hidden;touch-action:none;">
+    <div id="stars" style="position:absolute;inset:0;"></div>
+    <div id="rocket" style="position:absolute;width:36px;height:56px;bottom:14px;left:0;">
+      <div style="position:absolute;left:7px;top:0;width:22px;height:16px;clip-path:polygon(50% 0%,100% 100%,0% 100%);background:#D85A30;"></div>
+      <div style="position:absolute;left:7px;top:13px;width:22px;height:32px;border-radius:4px;background:#D3D1C7;"></div>
+      <div style="position:absolute;left:13px;top:20px;width:10px;height:10px;border-radius:50%;background:#378ADD;"></div>
+      <div style="position:absolute;left:0;top:32px;width:10px;height:18px;clip-path:polygon(100% 0%,100% 100%,0% 100%);background:#993C1D;"></div>
+      <div style="position:absolute;left:26px;top:32px;width:10px;height:18px;clip-path:polygon(0% 0%,0% 100%,100% 100%);background:#993C1D;"></div>
+      <div class="flame" style="position:absolute;left:10px;top:46px;width:16px;height:14px;clip-path:polygon(50% 100%,0% 0%,100% 0%);background:#BA7517;"></div>
+      <div class="flame" style="position:absolute;left:13px;top:46px;width:10px;height:9px;clip-path:polygon(50% 100%,0% 0%,100% 0%);background:#FAC775;"></div>
+    </div>
+    <div id="overlay" style="position:absolute;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0B1024;">
+      <p id="overlay-text" style="font-size:16px;font-weight:500;margin:0;color:#F1EFE8;text-align:center;padding:0 20px;">Esquive et tire sur les aliens</p>
+      <button id="start-btn" type="button" style="padding:8px 20px;">Jouer</button>
+    </div>
+  </div>
+  <div style="display:flex;justify-content:center;align-items:center;gap:12px;margin-top:12px;">
+    <button id="left-btn" type="button" aria-label="Gauche" style="width:56px;height:44px;">&larr;</button>
+    <button id="fire-btn" type="button" aria-label="Tirer" style="width:72px;height:44px;border-color:var(--color-border-info);color:var(--color-text-info);font-weight:600;">TIR</button>
+    <button id="right-btn" type="button" aria-label="Droite" style="width:56px;height:44px;">&rarr;</button>
+  </div>
+</div>
+<script>
+try {
+  var area = document.getElementById('area');
+  var rocketEl = document.getElementById('rocket');
+  var overlay = document.getElementById('overlay');
+  var overlayText = document.getElementById('overlay-text');
+  var startBtn = document.getElementById('start-btn');
+  var leftBtn = document.getElementById('left-btn');
+  var rightBtn = document.getElementById('right-btn');
+  var fireBtn = document.getElementById('fire-btn');
+  var scoreEl = document.getElementById('score');
+  var livesEl = document.getElementById('lives');
+
+  if (!area || !rocketEl || !startBtn) {
+    throw new Error('elements manquants');
+  }
+
+  var areaW = area.clientWidth || 380;
+  var areaH = 480;
+  var rocketW = 36, rocketH = 56;
+  var rocketX = areaW / 2 - rocketW / 2;
+  rocketEl.style.left = rocketX + 'px';
+
+  var aliens = [];
+  var playerShots = [];
+  var alienShots = [];
+  var score = 0;
+  var lives = 3;
+  var invincible = 0;
+  var shotCooldown = 0;
+  var running = false;
+  var leftHeld = false;
+  var rightHeld = false;
+  var spawnCounter = 0;
+  var rafId = null;
+
+  function hits(ax, ay, aw, ah, bx, by, bw, bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  function buildStars() {
+    var stars = document.getElementById('stars');
+    for (var i = 0; i < 30; i++) {
+      var sx = Math.round(Math.random() * areaW);
+      var sy = Math.round(Math.random() * areaH);
+      var size = Math.random() < 0.8 ? 1 : 2;
+      var op = (0.3 + Math.random() * 0.7).toFixed(2);
+      var d = document.createElement('div');
+      d.style.position = 'absolute';
+      d.style.left = sx + 'px';
+      d.style.top = sy + 'px';
+      d.style.width = size + 'px';
+      d.style.height = size + 'px';
+      d.style.borderRadius = '50%';
+      d.style.background = '#F1EFE8';
+      d.style.opacity = op;
+      stars.appendChild(d);
+    }
+  }
+  buildStars();
+
+  function updateLives() {
+    livesEl.innerHTML = '';
+    for (var i = 0; i < 3; i++) {
+      var dot = document.createElement('span');
+      dot.style.width = '10px';
+      dot.style.height = '10px';
+      dot.style.borderRadius = '50%';
+      dot.style.display = 'inline-block';
+      dot.style.background = i < lives ? '#378ADD' : 'var(--color-border-tertiary)';
+      livesEl.appendChild(dot);
+    }
+  }
+  updateLives();
+
+  function makeBox(parent, x, y, w, h, color, round) {
+    var d = document.createElement('div');
+    d.style.position = 'absolute';
+    d.style.left = x + 'px';
+    d.style.top = y + 'px';
+    d.style.width = w + 'px';
+    d.style.height = h + 'px';
+    d.style.background = color;
+    if (round) d.style.borderRadius = '50%';
+    parent.appendChild(d);
+    return d;
+  }
+
+  function spawnAlien() {
+    var w = 30, h = 26;
+    var x = Math.random() * (areaW - w);
+    var el = document.createElement('div');
+    el.style.position = 'absolute';
+    el.style.left = x + 'px';
+    el.style.top = (-h) + 'px';
+    el.style.width = w + 'px';
+    el.style.height = h + 'px';
+    el.style.borderRadius = '50% 50% 40% 40%';
+    el.style.background = '#639922';
+    area.appendChild(el);
+    makeBox(el, 5, 7, 6, 6, '#173404', true);
+    makeBox(el, w - 11, 7, 6, 6, '#173404', true);
+    var vx = (Math.random() - 0.5) * 3;
+    aliens.push({ el: el, x: x, y: -h, w: w, h: h, nextShot: 60 + Math.random() * 120, vx: vx, dirTimer: 40 + Math.random() * 60 });
+  }
+
+  function alienFire(a) {
+    var sw = 6, sh = 6;
+    var sx = a.x + a.w / 2 - sw / 2;
+    var sy = a.y + a.h;
+    var targetX = rocketX + rocketW / 2;
+    var targetY = areaH - 14 - rocketH / 2;
+    var dx = targetX - (sx + sw / 2);
+    var dy = targetY - (sy + sh / 2);
+    var dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    var spd = 4;
+    var vx = dx / dist * spd;
+    var vy = dy / dist * spd;
+    var el = makeBox(area, sx, sy, sw, sh, '#F09595', true);
+    alienShots.push({ el: el, x: sx, y: sy, w: sw, h: sh, vx: vx, vy: vy });
+  }
+
+  function shoot() {
+    if (!running || shotCooldown > 0) return;
+    shotCooldown = 16;
+    var sw = 4, sh = 14;
+    var sx = rocketX + rocketW / 2 - sw / 2;
+    var sy = areaH - 14 - rocketH - 2;
+    var el = makeBox(area, sx, sy, sw, sh, '#85B7EB', false);
+    el.style.borderRadius = '2px';
+    playerShots.push({ el: el, x: sx, y: sy, w: sw, h: sh });
+  }
+
+  function clearArr(arr) {
+    for (var i = 0; i < arr.length; i++) arr[i].el.remove();
+    arr.length = 0;
+  }
+
+  function resetGame() {
+    clearArr(aliens);
+    clearArr(playerShots);
+    clearArr(alienShots);
+    score = 0;
+    lives = 3;
+    invincible = 0;
+    shotCooldown = 0;
+    scoreEl.textContent = '0';
+    updateLives();
+    rocketEl.style.opacity = '1';
+    rocketX = areaW / 2 - rocketW / 2;
+    rocketEl.style.left = rocketX + 'px';
+    spawnCounter = 0;
+  }
+
+  function endGame() {
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    overlayText.textContent = 'Perdu ! Score : ' + score;
+    startBtn.textContent = 'Rejouer';
+    overlay.style.display = 'flex';
+  }
+
+  function takeHit() {
+    lives--;
+    invincible = 90;
+    updateLives();
+    if (lives <= 0) endGame();
+  }
+
+  function loop() {
+    if (!running) return;
+
+    var moveSpeed = 5;
+    if (leftHeld) rocketX -= moveSpeed;
+    if (rightHeld) rocketX += moveSpeed;
+    if (rocketX < 0) rocketX = 0;
+    if (rocketX > areaW - rocketW) rocketX = areaW - rocketW;
+    rocketEl.style.left = rocketX + 'px';
+
+    if (shotCooldown > 0) shotCooldown--;
+    if (invincible > 0) {
+      invincible--;
+      rocketEl.style.opacity = (Math.floor(invincible / 5) % 2 === 0) ? '0.3' : '1';
+      if (invincible === 0) rocketEl.style.opacity = '1';
+    }
+
+    var speed = Math.min(7, 2 + score * 0.04);
+    var spawnInterval = Math.max(28, 70 - score * 1.2);
+    spawnCounter++;
+    if (spawnCounter >= spawnInterval) {
+      spawnCounter = 0;
+      spawnAlien();
+    }
+
+    var rx = rocketX, ry = areaH - 14 - rocketH, rw = rocketW, rh = rocketH;
+
+    for (var i = aliens.length - 1; i >= 0; i--) {
+      var a = aliens[i];
+      a.y += speed;
+      a.dirTimer--;
+      if (a.dirTimer <= 0) {
+        a.vx = (Math.random() - 0.5) * 3;
+        a.dirTimer = 40 + Math.random() * 60;
+      }
+      a.x += a.vx;
+      if (a.x < 0) { a.x = 0; a.vx = Math.abs(a.vx); }
+      if (a.x > areaW - a.w) { a.x = areaW - a.w; a.vx = -Math.abs(a.vx); }
+      a.el.style.left = a.x + 'px';
+      a.el.style.top = a.y + 'px';
+      a.nextShot--;
+      if (a.nextShot <= 0) {
+        alienFire(a);
+        a.nextShot = 90 + Math.random() * 150;
+      }
+      if (a.y > areaH) {
+        a.el.remove();
+        aliens.splice(i, 1);
+        score++;
+        scoreEl.textContent = score;
+        continue;
+      }
+      if (invincible === 0 && hits(a.x, a.y, a.w, a.h, rx, ry, rw, rh)) {
+        a.el.remove();
+        aliens.splice(i, 1);
+        takeHit();
+        if (!running) return;
+      }
+    }
+
+    for (var k = alienShots.length - 1; k >= 0; k--) {
+      var b = alienShots[k];
+      b.x += b.vx;
+      b.y += b.vy;
+      b.el.style.left = b.x + 'px';
+      b.el.style.top = b.y + 'px';
+      if (b.y > areaH || b.y < -20 || b.x < -20 || b.x > areaW + 20) {
+        b.el.remove();
+        alienShots.splice(k, 1);
+        continue;
+      }
+      if (invincible === 0 && hits(b.x, b.y, b.w, b.h, rx, ry, rw, rh)) {
+        b.el.remove();
+        alienShots.splice(k, 1);
+        takeHit();
+        if (!running) return;
+      }
+    }
+
+    for (var j = playerShots.length - 1; j >= 0; j--) {
+      var s = playerShots[j];
+      s.y -= 9;
+      s.el.style.top = s.y + 'px';
+      if (s.y < -20) {
+        s.el.remove();
+        playerShots.splice(j, 1);
+        continue;
+      }
+      var consumed = false;
+      for (var m = aliens.length - 1; m >= 0; m--) {
+        var al = aliens[m];
+        if (hits(s.x, s.y, s.w, s.h, al.x, al.y, al.w, al.h)) {
+          al.el.remove();
+          aliens.splice(m, 1);
+          score += 2;
+          scoreEl.textContent = score;
+          consumed = true;
+          break;
+        }
+      }
+      if (consumed) {
+        s.el.remove();
+        playerShots.splice(j, 1);
+      }
+    }
+
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function startGame() {
+    resetGame();
+    overlay.style.display = 'none';
+    running = true;
+    rafId = requestAnimationFrame(loop);
+  }
+
+  startBtn.addEventListener('click', startGame);
+  fireBtn.addEventListener('click', shoot);
+
+  leftBtn.addEventListener('mousedown', function () { leftHeld = true; });
+  leftBtn.addEventListener('mouseup', function () { leftHeld = false; });
+  leftBtn.addEventListener('mouseleave', function () { leftHeld = false; });
+  leftBtn.addEventListener('touchstart', function (e) { e.preventDefault(); leftHeld = true; });
+  leftBtn.addEventListener('touchend', function (e) { e.preventDefault(); leftHeld = false; });
+
+  rightBtn.addEventListener('mousedown', function () { rightHeld = true; });
+  rightBtn.addEventListener('mouseup', function () { rightHeld = false; });
+  rightBtn.addEventListener('mouseleave', function () { rightHeld = false; });
+  rightBtn.addEventListener('touchstart', function (e) { e.preventDefault(); rightHeld = true; });
+  rightBtn.addEventListener('touchend', function (e) { e.preventDefault(); rightHeld = false; });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { leftHeld = true; e.preventDefault(); }
+    if (e.key === 'ArrowRight') { rightHeld = true; e.preventDefault(); }
+    if (e.key === ' ') { shoot(); e.preventDefault(); }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.key === 'ArrowLeft') leftHeld = false;
+    if (e.key === 'ArrowRight') rightHeld = false;
+  });
+} catch (err) {
+  var ot = document.getElementById('overlay-text');
+  if (ot) ot.textContent = 'Bug : ' + err.message;
+  var sb = document.getElementById('start-btn');
+  if (sb) sb.style.display = 'none';
+}
+</script>
